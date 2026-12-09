@@ -645,6 +645,47 @@ class PoolManager {
       const evmAddress = evmRes.data?.evm_address;
 
       if (evmAddress) {
+        // Note: Chainalysis stopped updating 0x40C5...C8fb in March 2026 and never
+        // deployed it on Hedera. Set SANCTIONS_API_URL (HTTPS, e.g.
+        // https://eaglevirtual.com) for live keyless HTTP screening.
+        const rawSanctionsApiUrl = (process.env.SANCTIONS_API_URL || '').trim();
+        if (rawSanctionsApiUrl) {
+          let base;
+          try {
+            base = new URL(rawSanctionsApiUrl);
+          } catch {
+            throw new Error('SANCTIONS_API_URL must be a valid https:// URL');
+          }
+          if (base.protocol !== 'https:' || base.username || base.password) {
+            throw new Error('SANCTIONS_API_URL must use an https:// origin without credentials');
+          }
+          const basePath = base.pathname.replace(/\/+$/, '');
+          const endpoint = new URL(
+            `${basePath}/v1/check/${encodeURIComponent(evmAddress)}?only=sanctions`,
+            base.origin
+          ).toString();
+          const headers = { Accept: 'application/json' };
+          const apiKey = (process.env.SANCTIONS_API_KEY || '').trim();
+          if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+          const apiRes = await axios.get(
+            endpoint,
+            { headers, timeout: 5000, maxContentLength: 65536, maxRedirects: 0 }
+          );
+          const s = apiRes.data && apiRes.data.sanctions;
+          if (!s || s.complete !== true) {
+            throw new Error('Sanctions API returned incomplete coverage');
+          }
+          if (s.status === 'SANCTIONED') {
+            console.log(`🚨 [Sanctions API] ${accountId} is SANCTIONED.`);
+            return 100;
+          }
+          if (s.status === 'NONE' || s.status === 'UNSANCTIONED') {
+            console.log(`✅ [Sanctions API] ${accountId} has no sanctions record.`);
+            return 0;
+          }
+          throw new Error(`Unexpected sanctions API status: ${String(s.status)}`);
+        }
+
         const abi = ['function isSanctioned(address addr) view returns (bool)'];
         const iface = new Interface(abi);
         const calldata = iface.encodeFunctionData('isSanctioned', [evmAddress]);
