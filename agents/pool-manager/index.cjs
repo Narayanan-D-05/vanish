@@ -645,6 +645,36 @@ class PoolManager {
       const evmAddress = evmRes.data?.evm_address;
 
       if (evmAddress) {
+        // Note: Chainalysis stopped updating 0x40C5...C8fb in March 2026 and never
+        // deployed it on Hedera. Set SANCTIONS_API_URL (HTTPS, e.g.
+        // https://eaglevirtual.com) for live keyless HTTP screening.
+        const sanctionsApiUrl = (process.env.SANCTIONS_API_URL || '').trim().replace(/\/+$/, '');
+        if (sanctionsApiUrl) {
+          if (!sanctionsApiUrl.startsWith('https://')) {
+            throw new Error(`SANCTIONS_API_URL must use https:// (got ${sanctionsApiUrl})`);
+          }
+          const headers = { Accept: 'application/json' };
+          const apiKey = (process.env.SANCTIONS_API_KEY || '').trim();
+          if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+          const apiRes = await axios.get(
+            `${sanctionsApiUrl}/v1/check/${encodeURIComponent(evmAddress)}?only=sanctions`,
+            { headers, timeout: 5000, maxContentLength: 65536, maxRedirects: 0 }
+          );
+          const s = apiRes.data && apiRes.data.sanctions;
+          if (!s || s.complete !== true) {
+            throw new Error('Sanctions API returned incomplete coverage');
+          }
+          if (s.status === 'SANCTIONED') {
+            console.log(`🚨 [Sanctions API] ${accountId} is SANCTIONED.`);
+            return 100;
+          }
+          if (s.status === 'NONE' || s.status === 'UNSANCTIONED') {
+            console.log(`✅ [Sanctions API] ${accountId} has no sanctions record.`);
+            return 0;
+          }
+          throw new Error(`Unexpected sanctions API status: ${String(s.status)}`);
+        }
+
         const abi = ['function isSanctioned(address addr) view returns (bool)'];
         const iface = new Interface(abi);
         const calldata = iface.encodeFunctionData('isSanctioned', [evmAddress]);
