@@ -238,10 +238,10 @@ const transferHbarTool = new DynamicStructuredTool({
           throw new Error('SANCTIONS_API_URL must use an https:// origin without credentials');
         }
         const basePath = base.pathname.replace(/\/+$/, '');
-        const endpoint = new URL(
-          `${basePath}/v1/check/${encodeURIComponent(evmAddress)}?only=sanctions`,
-          base.origin
-        ).toString();
+        const endpointUrl = new URL(base.origin);
+        endpointUrl.pathname = `${basePath}/v1/check/${encodeURIComponent(evmAddress)}`;
+        endpointUrl.searchParams.set('only', 'sanctions');
+        const endpoint = endpointUrl.toString();
         const headers = { Accept: 'application/json' };
         const apiKey = (process.env.SANCTIONS_API_KEY || '').trim();
         if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
