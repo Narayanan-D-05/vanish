@@ -648,16 +648,27 @@ class PoolManager {
         // Note: Chainalysis stopped updating 0x40C5...C8fb in March 2026 and never
         // deployed it on Hedera. Set SANCTIONS_API_URL (HTTPS, e.g.
         // https://eaglevirtual.com) for live keyless HTTP screening.
-        const sanctionsApiUrl = (process.env.SANCTIONS_API_URL || '').trim().replace(/\/+$/, '');
-        if (sanctionsApiUrl) {
-          if (!sanctionsApiUrl.startsWith('https://')) {
-            throw new Error(`SANCTIONS_API_URL must use https:// (got ${sanctionsApiUrl})`);
+        const rawSanctionsApiUrl = (process.env.SANCTIONS_API_URL || '').trim();
+        if (rawSanctionsApiUrl) {
+          let base;
+          try {
+            base = new URL(rawSanctionsApiUrl);
+          } catch {
+            throw new Error('SANCTIONS_API_URL must be a valid https:// URL');
           }
+          if (base.protocol !== 'https:' || base.username || base.password) {
+            throw new Error('SANCTIONS_API_URL must use an https:// origin without credentials');
+          }
+          const basePath = base.pathname.replace(/\/+$/, '');
+          const endpoint = new URL(
+            `${basePath}/v1/check/${encodeURIComponent(evmAddress)}?only=sanctions`,
+            base.origin
+          ).toString();
           const headers = { Accept: 'application/json' };
           const apiKey = (process.env.SANCTIONS_API_KEY || '').trim();
           if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
           const apiRes = await axios.get(
-            `${sanctionsApiUrl}/v1/check/${encodeURIComponent(evmAddress)}?only=sanctions`,
+            endpoint,
             { headers, timeout: 5000, maxContentLength: 65536, maxRedirects: 0 }
           );
           const s = apiRes.data && apiRes.data.sanctions;
